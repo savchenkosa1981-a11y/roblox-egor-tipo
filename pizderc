@@ -1,0 +1,135 @@
+--[[
+    Low-FPS Simulator
+    test script by noctyx
+    -----------------------------------
+    Simulates what walking/jumping looks like on a device chugging
+    at extremely low (near-zero) FPS: instead of smooth motion,
+    the character "teleports" in big discrete steps with long pauses
+    in between, like frames are being dropped.
+
+    Place as a LocalScript inside StarterPlayerScripts.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+----------------------------------------------------------------
+-- CONFIG
+----------------------------------------------------------------
+local SIMULATED_FPS = 1          -- how many "frames" render per second (try 0.5, 1, 2)
+local WALK_STEP_DISTANCE = 4     -- studs moved per simulated frame while walking
+local JUMP_HEIGHT = 12           -- studs of vertical snap for a jump "frame"
+local FREEZE_JITTER = 0.15       -- random +/- variance added to each frame's wait time, for that "hitching" feel
+
+local frameInterval = 1 / SIMULATED_FPS
+
+----------------------------------------------------------------
+-- STATE
+----------------------------------------------------------------
+local walking = false
+local walkDirection = Vector3.new(0, 0, -1) -- forward relative to character facing
+local running = true
+
+----------------------------------------------------------------
+-- HELPERS
+----------------------------------------------------------------
+local function getCharacterParts(character)
+    local hrp = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    return hrp, humanoid
+end
+
+-- Freezes the client's rendering for `seconds` by yielding the thread.
+-- This isn't literally stopping the render engine (that's not something
+-- a LocalScript can do) — it just holds position updates so everything
+-- LOOKS frozen until the next big snap, same visual effect as lag.
+local function stutterWait(baseSeconds)
+    local jitter = (math.random() * 2 - 1) * FREEZE_JITTER
+    task.wait(math.max(0, baseSeconds + jitter))
+end
+
+----------------------------------------------------------------
+-- SIMULATED WALK (choppy, teleport-style steps)
+----------------------------------------------------------------
+local function simulateWalkStep(character)
+    local hrp, humanoid = getCharacterParts(character)
+    if not hrp or not humanoid then return end
+
+    -- Snap position forward in one big jump instead of smooth tweening
+    local lookVector = hrp.CFrame.LookVector
+    local targetPos = hrp.Position + (lookVector * WALK_STEP_DISTANCE)
+
+    -- Directly set CFrame (no tween/lerp) = instant "teleport" feel of a lag spike
+    hrp.CFrame = CFrame.new(targetPos, targetPos + lookVector)
+
+    -- Play the walk animation briefly then let it freeze,
+    -- mimicking an animation that can't keep up with real time
+    humanoid.WalkSpeed = 16
+end
+
+----------------------------------------------------------------
+-- SIMULATED JUMP (snap up, hang, snap down)
+----------------------------------------------------------------
+local function simulateJump(character)
+    local hrp, humanoid = getCharacterParts(character)
+    if not hrp or not humanoid then return end
+
+    local groundY = hrp.Position.Y
+
+    -- Frame 1: snap straight up (skips the smooth ascent entirely)
+    hrp.CFrame = hrp.CFrame + Vector3.new(0, JUMP_HEIGHT, 0)
+    stutterWait(frameInterval)
+
+    -- Frame 2: hang in the air (simulates a dropped frame at the apex)
+    stutterWait(frameInterval * 1.5)
+
+    -- Frame 3: snap back down to the ground
+    local currentPos = hrp.Position
+    hrp.CFrame = CFrame.new(Vector3.new(currentPos.X, groundY, currentPos.Z)) * (hrp.CFrame - hrp.CFrame.Position)
+    stutterWait(frameInterval)
+end
+
+----------------------------------------------------------------
+-- MAIN LOOP
+----------------------------------------------------------------
+local function mainLoop()
+    while running do
+        local character = player.Character
+        if character then
+            -- Alternate: walk a step, occasionally jump, always with a long "frozen" pause
+            simulateWalkStep(character)
+            stutterWait(frameInterval)
+
+            -- Roughly 1 in 4 "frames" triggers a jump, just for variety
+            if math.random(1, 4) == 1 then
+                simulateJump(character)
+            end
+        else
+            task.wait(1)
+        end
+    end
+end
+
+----------------------------------------------------------------
+-- START / STOP CONTROLS
+----------------------------------------------------------------
+-- Toggle with a keybind (default: L) so you're not stuck lag-walking forever
+local UserInputService = game:GetService("UserInputService")
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.L then
+        running = not running
+        if running then
+            task.spawn(mainLoop)
+            print("[LowFPSSim] Started — test script by noctyx")
+        else
+            print("[LowFPSSim] Stopped")
+        end
+    end
+end)
+
+task.spawn(mainLoop)
+print("[LowFPSSim] Loaded — press L to toggle. test script by noctyx")
